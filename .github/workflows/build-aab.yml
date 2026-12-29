@@ -1,0 +1,108 @@
+name: Build Play bundle (AAB)
+
+# Manually builds a release-signed Android App Bundle from an existing tag and
+# stores it as a workflow artifact, ready to upload in the Play Console by hand:
+#
+#   gh workflow run build-aab.yml -f tag=v1.8.0
+#
+# Nothing is sent to Google Play from here (see play-deploy.yml.disabled for the
+# automated variant). Uses the same keystore secrets as release-apk.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v1.8.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-aab:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Pinned so a rebuilt tag does not silently pick up a newer Flutter.
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.44.9"
+          cache: true
+
+      # Mandatory here: Play rejects debug-signed bundles.
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 not set - Play requires a release-signed bundle."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/android/app/release.jks
+          cat > app/android/key.properties <<EOF
+          storeFile=release.jks
+          storePassword=$STORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          EOF
+
+      - name: Build release App Bundle
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build --delete-conflicting-outputs
+          flutter build appbundle --release \
+            --dart-define=BUILD_SOURCE=ci \
+            --dart-define=GIT_SHA="$(git rev-parse --short HEAD)" \
+            --dart-define=BUILD_DATE="$(date -u +%Y-%m-%d)"
+
+      # Play requires targetSdk 36+ for updates since 2026-08-31.
+      - name: Verify version, target SDK and signature
+        run: |
+          grep '^version:' app/pubspec.yaml
+          manifest=$(find app/build/app/intermediates/merged_manifests/release -name AndroidManifest.xml | head -n1)
+          grep -oE 'android:(versionCode|versionName|minSdkVersion|targetSdkVersion)="[^"]*"' "$manifest"
+          echo "Permissions:"
+          grep -oE '<uses-permission[^>]*android:name="[^"]*"' "$manifest" || true
+          target=$(grep -oE 'targetSdkVersion="[0-9]+"' "$manifest" | grep -oE '[0-9]+')
+          if [ "$target" -lt 36 ]; then
+            echo "::error::targetSdk $target is below the Play minimum (36)."
+            exit 1
+          fi
+          cert=$(keytool -printcert -jarfile app/build/app/outputs/bundle/release/app-release.aab)
+          echo "$cert" | grep -E 'SHA1:|SHA256:'
+          if echo "$cert" | grep -q 'CN=Android Debug'; then
+            echo "::error::Bundle is debug-signed."
+            exit 1
+          fi
+
+      - name: Stage bundle with versioned name
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dist
+          cp app/build/app/outputs/bundle/release/app-release.aab "dist/noteesek-${TAG#v}.aab"
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noteesek-aab
+          path: dist/*.aab
+          if-no-files-found: error
+          retention-days: 14
