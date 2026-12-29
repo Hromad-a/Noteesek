@@ -331,6 +331,13 @@ Both fire on a semver tag push (`v*.*.*`) + manual `workflow_dispatch`:
 - `release-apk.yml` — release-signed `.apk` attached to the GitHub Release
   (debug-signed fallback if keystore secrets are unset).
 
+Google Play release (both manual `workflow_dispatch`):
+1. `build-aab.yml` (`-f tag=vX.Y.Z`) — builds + verifies the signed `.aab`,
+   stored as an artifact for 14 days.
+2. `play-internal.yml` (`-f version=X.Y.Z -f run_id=<build run>`) — uploads that
+   artifact to **internal testing** with notes from `play/whatsnew/X.Y.Z/`.
+   Needs `PLAY_SERVICE_ACCOUNT_JSON`. Promote to production in Play Console.
+
 `play-deploy.yml` (Google Play `.aab` upload) is currently **disabled** — its
 `on:`/`jobs:` are commented out so it never runs. To re-enable, uncomment those
 blocks. It shares the keystore secrets with the APK workflow

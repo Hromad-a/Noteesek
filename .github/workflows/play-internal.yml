@@ -1,0 +1,76 @@
+name: Upload bundle to Play (internal testing)
+
+# Manually uploads a bundle already built by build-aab.yml to the Google Play
+# INTERNAL testing track. Promotion to production stays manual in Play Console.
+#
+#   gh workflow run play-internal.yml -f version=1.8.0 -f run_id=<build-aab run id>
+#
+# "What's new" texts come from play/whatsnew/<version>/whatsnew-<locale>
+# (max 500 characters each). Requires the PLAY_SERVICE_ACCOUNT_JSON secret.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v (e.g. 1.8.0)"
+        type: string
+        required: true
+      run_id:
+        description: "Run ID of the build-aab.yml run that built it"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read # download the artifact of another run
+
+concurrency:
+  group: play-upload
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout (release notes)
+        uses: actions/checkout@v4
+
+      - name: Download bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: noteesek-aab
+          path: dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          HAS_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not set."
+            exit 1
+          fi
+          test -f "dist/noteesek-$VERSION.aab"
+          python3 - "play/whatsnew/$VERSION" <<'EOF'
+          import pathlib, sys
+          files = sorted(pathlib.Path(sys.argv[1]).glob("whatsnew-*"))
+          if not files:
+              sys.exit(f"No release notes in {sys.argv[1]}")
+          for f in files:
+              n = len(f.read_text(encoding="utf-8"))
+              print(f.name, n)
+              if n > 500:
+                  sys.exit(f"{f.name} exceeds 500 characters")
+          EOF
+
+      # Pinned to a commit (v1.1.5): this third-party action receives the Play key.
+      - name: Upload to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.noteesek.app
+          releaseFiles: dist/noteesek-${{ inputs.version }}.aab
+          track: internal
+          status: completed
+          whatsNewDirectory: play/whatsnew/${{ inputs.version }}

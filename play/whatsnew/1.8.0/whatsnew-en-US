@@ -1,0 +1,6 @@
+New in 1.8.0
+• Score counter and Farkle – new note types for playing games.
+• Shared notebook activity – see who changed what.
+• Custom notebook icons and a clearer notebook picker.
+• You stay signed in much longer.
+• A warning when app and server versions differ. Sync pauses until they match, so please update your server too.
