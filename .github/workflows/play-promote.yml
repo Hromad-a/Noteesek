@@ -1,0 +1,35 @@
+name: Promote Play release to production
+
+# Manually promotes a release from internal testing to PRODUCTION (all users):
+#
+#   gh workflow run play-promote.yml -f version_code=19
+#
+# version_code is the +N in app/pubspec.yaml. Requires PLAY_SERVICE_ACCOUNT_JSON
+# with the "release to production" permission.
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Version code to promote (the +N in pubspec.yaml)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-upload
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Promote to production
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: python3 scripts/play_promote.py "$VERSION_CODE"

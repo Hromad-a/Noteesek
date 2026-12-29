@@ -1,7 +1,7 @@
 name: Upload bundle to Play (internal testing)
 
 # Manually uploads a bundle already built by build-aab.yml to the Google Play
-# INTERNAL testing track. Promotion to production stays manual in Play Console.
+# INTERNAL testing track. Production release: play-promote.yml.
 #
 #   gh workflow run play-internal.yml -f version=1.8.0 -f run_id=<build-aab run id>
 #
